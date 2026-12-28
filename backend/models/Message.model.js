@@ -26,5 +26,7 @@ chatRoomId: {
  {timestamps:true});
 
 
+messageSchema.index({ chatRoomId: 1, _id: -1 });
+
 const Message = mongoose.model('Message', messageSchema);
 export default Message;

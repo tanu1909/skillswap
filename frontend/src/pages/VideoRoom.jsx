@@ -1,149 +1,183 @@
-import React, { useState, useRef, useEffect } from 'react'; 
-import { useParams, useLocation, Link } from 'react-router-dom';
+import { useEffect, useState, useRef } from 'react';
+import { Link, useParams, useLocation } from 'react-router-dom';
 import { JitsiMeeting } from '@jitsi/react-sdk';
-import { useAuth } from '../hooks/useAuth.jsx';
-import CodeWorkspace from '../components/CodeWorkspace.jsx';
-import Whiteboard from '../components/WhiteBoard.jsx';
-import { Video, Code, Palette, ArrowLeft } from 'lucide-react';
+import { useAuth } from '../hooks/useAuth';
+import { connectSocket } from '../api/socket';
+import CodeWorkspace from '../components/CodeWorkspace';
+import Whiteboard from '../components/WhiteBoard';
+import { Tabs } from '../components/UI';
 
-function VideoRoom() {
-  const { bookingId } = useParams();
+function Video({ bookingId }) {
   const { user } = useAuth();
-  const location = useLocation();
-  const { skillTitle } = location.state || { skillTitle: 'Skill Swap Session' };
-  const roomName = `SkillSwap_Room_${bookingId}`;
-  const jitsiContainerRef = useRef(null);
-
-  const [workspaceMode, setWorkspaceMode] = useState('code');
-  const [isJitsiReady, setIsJitsiReady] = useState(false);
-
+  const [loaded, setLoaded] = useState(Boolean(window.JitsiMeetExternalAPI));
+  const [status, setStatus] = useState('Connecting to video…'),
+    [attempt, setAttempt] = useState(0);
+  const api = useRef(null);
+  useEffect(
+    () => () => {
+      api.current?.dispose();
+      api.current = null;
+    },
+    [attempt],
+  );
+  // The SDK caches failed script requests. Load the script first so retry stays local to video.
   useEffect(() => {
-    // Ensure Jitsi API is loaded before rendering
     if (window.JitsiMeetExternalAPI) {
-      setIsJitsiReady(true);
+      setLoaded(true);
+      return;
     }
-  }, []);
-
-  const handleJitsiIframeRef = (iframeRef) => {
-    if (iframeRef) {
-      iframeRef.style.height = '100%';
-      iframeRef.style.width = '100%';
-      iframeRef.style.display = 'block';
-    }
-  };
-
-  const handleJitsiReady = () => {
-    console.log('✅ Jitsi Meeting initialized successfully');
-    setIsJitsiReady(true);
-  };
-
-  const handleJitsiError = (error) => {
-    console.error('❌ Jitsi Meeting error:', error);
-  };
-
+    const script = document.createElement('script');
+    script.src = 'https://meet.jit.si/external_api.js';
+    script.onload = () =>
+      window.JitsiMeetExternalAPI ? setLoaded(true) : setStatus('Video unavailable.');
+    script.onerror = () => setStatus('Unable to load video. Check your connection.');
+    document.head.appendChild(script);
+    return () => {
+      script.onload = script.onerror = null;
+      script.remove();
+    };
+  }, [attempt]);
+  useEffect(() => {
+    if (status !== 'Connecting to video…') return;
+    const timer = setTimeout(() => setStatus('Video is taking longer than expected.'), 18000);
+    return () => clearTimeout(timer);
+  }, [status, attempt]);
   return (
-    <div style={{ padding: '30px', maxWidth: '1400px', margin: '0 auto', fontFamily: 'sans-serif', background: 'var(--color-background)', minHeight: '100vh' }}>
-      
-      {/* Top Header Row */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '25px' }}>
-        <div>
-          <h2 style={{ margin: 0, color: 'var(--color-text)', fontSize: '22px', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Video size={24} /> Live Classroom: {skillTitle}
-          </h2>
-          <p style={{ margin: '4px 0 0 0', color: 'var(--color-text)', opacity: 0.6, fontSize: '14px' }}>
-            Work together on the code board or whiteboard in real-time while communicating.
-          </p>
+    <div className="video">
+      {status && (
+        <div className="between tools" role="status">
+          {status}
+          <button
+            onClick={() => {
+              setStatus('Connecting to video…');
+              setAttempt((n) => n + 1);
+            }}
+          >
+            Reconnect
+          </button>
         </div>
-        <Link to="/dashboard" style={{ textDecoration: 'none', color: 'var(--color-accent)', fontWeight: 'bold', fontSize: '14px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-          <ArrowLeft size={18} /> Return
-        </Link>
-      </div>
-
-      
-      <div style={{ display: 'flex', gap: '25px', flexWrap: 'wrap', alignItems: 'stretch' }}>
-        
-        {/* Left Column: Jitsi Video Conference */}
-        <div 
-          ref={jitsiContainerRef}
-          style={{ 
-            flex: '1 1 500px', 
-            height: '560px', 
-            border: '1px solid var(--color-border)', 
-            borderRadius: '12px', 
-            overflow: 'hidden', 
-            boxShadow: '0 4px 12px rgba(0,0,0,0.02)',
-            background: '#000'
-          }}
-        >
+      )}
+      <div className="meeting">
+        {loaded && (
           <JitsiMeeting
+            key={attempt}
             domain="meet.jit.si"
-            roomName={roomName}
+            roomName={'SkillSwap_Room_' + bookingId}
             configOverwrite={{
               startWithAudioMuted: false,
               startWithVideoMuted: false,
               disableThirdPartyRequests: false,
               enableWelcomePage: true,
               prejoinPageEnabled: true,
-              remoteVideoMenu: {
-                disableKick: false,
-              },
+              remoteVideoMenu: { disableKick: false },
             }}
             interfaceConfigOverwrite={{
               TOOLBAR_BUTTONS: [
-                'microphone', 'camera', 'closedcaptions', 'desktop', 'fullscreen',
-                'hangup', 'chat', 'raisehand', 'videoquality', 'filmstrip'
+                'microphone',
+                'camera',
+                'closedcaptions',
+                'desktop',
+                'fullscreen',
+                'hangup',
+                'chat',
+                'raisehand',
+                'videoquality',
+                'filmstrip',
               ],
               SHOW_JITSI_WATERMARK: false,
               MOBILE_APP_PROMO: false,
             }}
             userInfo={{
               displayName: user?.name || 'SkillSwap Peer',
-              email: user?.email || 'unknown@skillswap.local'
+              email: user?.email || 'unknown@skillswap.local',
             }}
-            onApiReady={(externalAPI) => {
-              console.log('✅ Jitsi API ready');
-              handleJitsiReady();
+            onApiReady={(instance) => {
+              api.current = instance;
+              setStatus('');
             }}
-            onReadyToClose={() => {
-              console.log('Jitsi meeting closed');
+            onReadyToClose={() => setStatus('Call ended.')}
+            getIFrameRef={(el) => {
+              if (el) Object.assign(el.style, { height: '100%', width: '100%', display: 'block' });
             }}
-            getIFrameRef={handleJitsiIframeRef}
           />
-        </div>
-
-        {/* Right Column: Tabbed Workspace Utility Controller Panels */}
-        <div style={{ flex: '1 1 500px', display: 'flex', flexDirection: 'column', gap: '15px' }}>
-          
-          {/* Workspace Sub-Navigation Menu Tab Headers */}
-          <div style={{ display: 'flex', borderBottom: '1px solid var(--color-border)' }}>
-            <button 
-              onClick={() => setWorkspaceMode('code')}
-              style={{ padding: '12px 24px', background: 'transparent', border: 'none', borderBottom: workspaceMode === 'code' ? '3px solid #34D399' : '3px solid transparent', color: workspaceMode === 'code' ? '#34D399' : 'var(--color-text)', fontWeight: 'bold', cursor: 'pointer', opacity: workspaceMode === 'code' ? 1 : 0.6, transition: 'all 0.15s', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-            >
-              <Code size={18} /> Shared Editor
-            </button>
-            <button 
-              onClick={() => setWorkspaceMode('whiteboard')}
-              style={{ padding: '12px 24px', background: 'transparent', border: 'none', borderBottom: workspaceMode === 'whiteboard' ? '3px solid #60A5FA' : '3px solid transparent', color: workspaceMode === 'whiteboard' ? '#60A5FA' : 'var(--color-text)', fontWeight: 'bold', cursor: 'pointer', opacity: workspaceMode === 'whiteboard' ? 1 : 0.6, transition: 'all 0.15s', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-            >
-              <Palette size={18} /> Active Whiteboard
-            </button>
-          </div>
-
-          {/* Active Tool Target Viewport Layer */}
-          <div>
-            {workspaceMode === 'code' ? (
-              <CodeWorkspace bookingId={bookingId} />
-            ) : (
-              <Whiteboard bookingId={bookingId} />
-            )}
-          </div>
-
-        </div>
-
+        )}
       </div>
     </div>
   );
 }
-
-export default VideoRoom;
+export default function VideoRoom() {
+  const { bookingId } = useParams(),
+    { state } = useLocation();
+  const [mode, setMode] = useState('code'),
+    [split, setSplit] = useState(48);
+  const [socket, setSocket] = useState(null),
+    [connection, setConnection] = useState('Connecting…');
+  const [mobile, setMobile] = useState(() => matchMedia('(max-width: 840px)').matches);
+  const [video, setVideo] = useState(true);
+  useEffect(() => {
+    const media = matchMedia('(max-width: 840px)');
+    const resize = () => setMobile(media.matches);
+    media.addEventListener('change', resize);
+    return () => media.removeEventListener('change', resize);
+  }, []);
+  useEffect(() => {
+    const client = connectSocket();
+    setSocket(client);
+    client.on('connect', () => {
+      client.emit('join-classroom', bookingId);
+      setConnection('Connected to server');
+    });
+    client.on('disconnect', () => setConnection('Connection lost'));
+    client.on('connect_error', () => setConnection('Sharing unavailable'));
+    return () => client.removeAllListeners().disconnect();
+  }, [bookingId]);
+  return (
+    <main className="classroom">
+      <header className="between">
+        <div>
+          <h1>{state?.skillTitle || 'Classroom'}</h1>
+          <small role="status">{connection}</small>
+        </div>
+        <Link className="btn" to="/dashboard">
+          Leave session
+        </Link>
+      </header>
+      <div className="between">
+        <Tabs
+          label="Workspace"
+          items={{ ...(mobile && { video: 'Video' }), code: 'Code editor', board: 'Whiteboard' }}
+          value={mobile && video ? 'video' : mode}
+          onChange={(next) => {
+            setVideo(next === 'video');
+            if (next !== 'video') setMode(next);
+          }}
+        />
+        {!mobile && (
+          <label className="resize">
+            Video width
+            <input
+              type="range"
+              value={split}
+              min={30}
+              max={68}
+              onChange={(e) => setSplit(e.target.value)}
+            />
+          </label>
+        )}
+      </div>
+      <div className="panes" style={{ '--split': split + '%' }}>
+        <div hidden={mobile && !video}>
+          <Video bookingId={bookingId} />
+        </div>
+        <div hidden={mobile && video}>
+          <div className="tool" hidden={mode !== 'code'}>
+            <CodeWorkspace socket={socket} bookingId={bookingId} />
+          </div>
+          <div className="tool" hidden={mode !== 'board'}>
+            <Whiteboard socket={socket} bookingId={bookingId} />
+          </div>
+        </div>
+      </div>
+    </main>
+  );
+}

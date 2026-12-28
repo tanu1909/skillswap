@@ -1,85 +1,34 @@
+import {session,revoke} from '../utils/credentials.js';
 import User from '../models/User.model.js';
-import mongoose from 'mongoose';
+import bcrypt from 'bcryptjs';
+import { findPartners, optionsFor, suggestPartners } from '../utils/partners.js';
 
-
-//  GET /api/users/search
-export const searchUsersBySkill = async (req, res) => {
+async function discover(req, res, matches) {
   try {
-    const { skill } = req.query;
-    if (!skill) {
-      return res.status(400).json({ message: 'Skill query parameter is required' });
+    const options = optionsFor(req.user, req.query, matches);
+    if (!options) return res.status(400).json({ message: 'Invalid search or filter' });
+    if (!options.terms.length) return res.json([]);
+    if (!matches && req.query.suggest === '1') return res.json(await suggestPartners(options));
+    const { partners, engine } = await findPartners(options);
+    res.set('X-Search-Engine', engine);
+    if (!matches) {
+      res.set('X-Has-More', String(partners.length > 20));
+      return res.json(partners.slice(0, 20));
     }
-
-    const currentUserId = req.user?._id 
-      ? new mongoose.Types.ObjectId(req.user._id.toString()) 
-      : null;
-
-      
-    const pipeline = [
-      {
-        $match: {
-          'skillsOffered.skill': { $regex: skill, $options: 'i' }
-        }
-      }
-    ];
-
-   
-    if (currentUserId) {
-      pipeline[0].$match._id = { $ne: currentUserId };
-    }
-
-    // Add Lookup and Aggregation Fields
-    pipeline.push(
-      {
-        $lookup: {
-          from: 'reviews', 
-          localField: '_id',
-          foreignField: 'reviewee',
-          as: 'receivedReviews'
-        }
-      },
-      {
-        $addFields: {
-          averageRating: { $ifNull: [{ $avg: '$receivedReviews.rating' }, 0] }, // Prevents null values
-          reviewCount: { $size: '$receivedReviews' }
-        }
-      },
-     {
-    $project: {
-      _id: 1,
-      name: 1,
-      bio: 1,
-      location: 1,
-      skillsOffered: 1,
-      skillsWanted: 1,
-      availability: 1,
-      averageRating: 1,
-      reviewCount: 1,
-      receivedReviewsData: {
-        $map: {
-          input: '$receivedReviews',
-          as: 'r',
-          in: {
-            rating: '$$r.rating',
-            comment: '$$r.comment'
-          }
-        }
-    } 
+    res.json(partners);
+  } catch (error) {
+    console.error('Partner search failed:', error.message);
+    res.status(500).json({ message: 'Unable to search partners' });
   }
 }
-    );
 
-    const users = await User.aggregate(pipeline);
-    res.json(users);
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
-};
+export const searchUsersBySkill = (req, res) => discover(req, res, false);
+export const getMatches = (req, res) => discover(req, res, true);
 
 // GET /api/users/:id
 export const getUserProfile = async (req, res) => {
   try {
-    const user = await User.findById(req.params.id).select('-passwordHash');
+    const user = await User.findById(req.params.id).select('-passwordHash -googleTokens -authVersion');
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
     }
@@ -95,18 +44,27 @@ export const updateMyProfile = async (req, res) => {
     const user = await User.findById(req.user._id);
     if (!user) return res.status(404).json({ message: 'User not found' });
 
+    // Update allowed fields
+    if (req.body.name !== undefined) {
+      const trimmedName = req.body.name.trim();
+      if (!trimmedName) return res.status(400).json({ message: 'Name cannot be empty' });
+      user.name = trimmedName;
+    }
     user.bio = req.body.bio !== undefined ? req.body.bio : user.bio;
     user.location = req.body.location !== undefined ? req.body.location : user.location;
+    user.avatar = req.body.avatar !== undefined ? req.body.avatar : user.avatar;
 
-    user.skillsOffered = req.body.skillsOffered || user.skillsOffered;
-    user.skillsWanted = req.body.skillsWanted || user.skillsWanted;
-    user.availability = req.body.availability || user.availability;
+    user.skillsOffered = req.body.skillsOffered !== undefined ? req.body.skillsOffered : user.skillsOffered;
+    user.skillsWanted = req.body.skillsWanted !== undefined ? req.body.skillsWanted : user.skillsWanted;
+    user.availability = req.body.availability !== undefined ? req.body.availability : user.availability;
 
     const updatedUser = await user.save();
 
-    // Hide password details from the response payload
+    // Return safe user object
     const plainUser = updatedUser.toObject();
     delete plainUser.passwordHash;
+    delete plainUser.googleTokens;
+    delete plainUser.authVersion;
 
     res.json(plainUser);
   } catch (err) {
@@ -114,81 +72,33 @@ export const updateMyProfile = async (req, res) => {
   }
 };
 
-// GET /api/users/matches  —  Auto-Matching Recommendation Engine
-export const getMatches = async (req, res) => {
+// POST /api/users/me/change-password
+export const changePassword = async (req, res) => {
   try {
+    const { currentPassword, newPassword } = req.body;
+
+    if (typeof currentPassword!=='string'||typeof newPassword!=='string'||Buffer.byteLength(newPassword)>72) {
+      return res.status(400).json({ message: 'Current and new password are required' });
+    }
+    if (newPassword.length < 6) {
+      return res.status(400).json({ message: 'New password must be at least 6 characters' });
+    }
+
     const user = await User.findById(req.user._id);
     if (!user) return res.status(404).json({ message: 'User not found' });
 
-    const currentUserId = new mongoose.Types.ObjectId(user._id.toString());
-    const wantedSkills = (user.skillsWanted || []).map(s => s.toLowerCase().trim()).filter(Boolean);
-    const offeredSkills = (user.skillsOffered || []).map(s => s.skill.toLowerCase().trim());
-
-    if (wantedSkills.length === 0) {
-      return res.json([]);
+    const isMatch = await bcrypt.compare(currentPassword, user.passwordHash);
+    if (!isMatch) {
+      return res.status(400).json({ message: 'Current password is incorrect' });
     }
 
-    // Find users who offer at least one skill the current user wants
-    const wantedRegexes = wantedSkills.map(s => new RegExp(s, 'i'));
-
-    const candidates = await User.aggregate([
-      {
-        $match: {
-          _id: { $ne: currentUserId },
-          'skillsOffered.skill': { $in: wantedRegexes }
-        }
-      },
-      {
-        $lookup: {
-          from: 'reviews',
-          localField: '_id',
-          foreignField: 'reviewee',
-          as: 'receivedReviews'
-        }
-      },
-      {
-        $addFields: {
-          averageRating: { $ifNull: [{ $avg: '$receivedReviews.rating' }, 0] },
-          reviewCount: { $size: '$receivedReviews' }
-        }
-      },
-      {
-        $project: {
-          _id: 1,
-          name: 1,
-          bio: 1,
-          location: 1,
-          skillsOffered: 1,
-          skillsWanted: 1,
-          availability: 1,
-          averageRating: 1,
-          reviewCount: 1
-        }
-      }
-    ]);
-
-    // Score each candidate by overlap count + mutual-match bonus
-    const scored = candidates.map(candidate => {
-      const theirOffered = (candidate.skillsOffered || []).map(s => s.skill.toLowerCase().trim());
-      const theirWanted = (candidate.skillsWanted || []).map(s => s.toLowerCase().trim());
-
-      const matchingSkills = wantedSkills.filter(w =>
-        theirOffered.some(o => o.includes(w) || w.includes(o))
-      );
-
-      const mutualMatches = offeredSkills.filter(o =>
-        theirWanted.some(w => w.includes(o) || o.includes(w))
-      );
-
-      const matchScore = matchingSkills.length + (mutualMatches.length > 0 ? 0.5 : 0);
-
-      return { ...candidate, matchingSkills, mutualMatches, matchScore };
-    });
-
-    scored.sort((a, b) => b.matchScore - a.matchScore);
-
-    res.json(scored);
-  } catch (error) {
-    res.status(500).json({ message: error.message });
+    const salt = await bcrypt.genSalt(10);
+    user.passwordHash = await bcrypt.hash(newPassword, salt);
+    user.authVersion++;
+    await user.save();
+    await revoke(user,req.app.get('io'));
+    await session(res,user);
+  } catch (err) {
+    res.status(500).json({ message: err.message });
   }
 };

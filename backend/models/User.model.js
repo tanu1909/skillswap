@@ -14,6 +14,7 @@ email:{
     trim: true,
     lowercase: true
 },
+authVersion:{type:Number,default:0},
 passwordHash:{
     type: String,
     required:[true,'Password is required']
@@ -40,6 +41,10 @@ availability:[
     }
 ],
 
+avatar:{
+    type:String,
+    default:''
+},
 rating:{
     type:Number,
     default:0
@@ -60,5 +65,6 @@ googleTokens: {
 
 
 
+userSchema.index({ updatedAt: 1 });
 const User = mongoose.model('User', userSchema);
 export default User;

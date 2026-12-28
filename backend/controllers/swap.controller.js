@@ -1,3 +1,4 @@
+import {notify} from '../utils/notifications.js';
 import SwapRequest from "../models/Swap.model.js";
 
 export const createSwapRequest = async(req, res) => {
@@ -17,6 +18,7 @@ export const createSwapRequest = async(req, res) => {
             sessionsEach,
             message,
         });
+        await notify(req.app.get('io'),receiver,'swap','Proposed a skill exchange.',sender);
         res.status(201).json({swapRequest});
     }catch(err){
         return res.status(500).json({message: err.message});
@@ -47,6 +49,7 @@ export const respondToSwapRequest = async(req,res) => {
 
         swap.status = status;
         await swap.save();
+        await notify(req.app.get('io'),swap.sender,'swap','Skill exchange '+status.toLowerCase()+'.',req.user._id);
         res.json(swap);
     }catch(err){
         res.status(500).json({message: err.message});
@@ -64,6 +67,7 @@ export const getMySwaps = async(req,res) => {
         .populate('sender', 'name email basic')
         .populate('receiver', 'name email basic')
         .sort({createdAt: -1});
+        res.json(swaps);
     }catch(err){
         res.status(500).json({message:err.message});
     }

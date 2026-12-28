@@ -1,19 +1,3 @@
 import API from './axios.js';
-
-export const registerAPI = async (userData) => {
-  try {
-    const response = await API.post('/auth/register', userData);
-    return response.data;
-  } catch (error) {
-    throw error;
-  }
-};
-
-export const loginAPI = async (userData) => {
-  try {
-    const response = await API.post('/auth/login', userData);
-    return response.data;
-  } catch (error) {
-    throw error;
-  }
-};
+export const registerAPI = async (data) => (await API.post('/auth/register', data)).data;
+export const loginAPI = async (data) => (await API.post('/auth/login', data)).data;

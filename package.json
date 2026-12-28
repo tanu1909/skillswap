@@ -1,4 +1,4 @@
-﻿{
+{
   "name": "skillswap",
   "private": true,
   "workspaces": [
@@ -9,6 +9,12 @@
     "dev": "cd frontend && npm run dev --",
     "build": "cd frontend && npm run build",
     "start:backend": "cd backend && npm run start",
-    "start": "npm run dev"
+    "start": "npm run dev",
+    "test:integration": "node --test backend/integration.mjs",
+    "test:e2e": "playwright test",
+    "test": "npm test -w backend"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1"
   }
 }

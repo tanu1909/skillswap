@@ -1,3 +1,4 @@
+import {issue,consume} from '../utils/credentials.js';
 import { google } from 'googleapis';
 import User from '../models/User.model.js';
 
@@ -33,7 +34,7 @@ const getOAuthClient = () => {
 
 // Generate Google URL and redirect user to consent screen
 // GET /api/auth/google/connect
-export const connectGoogleCalendar = (req, res) => {
+export const connectGoogleCalendar = async (req, res) => {
   try {
     const oauth2Client = getOAuthClient();
     
@@ -45,7 +46,7 @@ export const connectGoogleCalendar = (req, res) => {
       access_type: 'offline',
       scope: scopes,
       prompt: 'consent',
-      state: req.user._id.toString() // Pass user ID through state to map tokens on callback
+      state: await issue(req.user,'calendar',600000)
     });
 
     res.json({ url });
@@ -59,9 +60,10 @@ export const connectGoogleCalendar = (req, res) => {
 // GET /api/auth/google/callback
 export const googleCallback = async (req, res) => {
   try {
-    const { code, state } = req.query; // 'state' contains the user ID passed above
+    const { code, state } = req.query;
     if (!code) return res.status(400).send('Authorization code missing.');
-    if (!state) return res.status(400).send('User state missing.');
+    const grant=await consume(state,'calendar');
+    if (!grant) return res.status(400).send('User state missing.');
 
     const oauth2Client = getOAuthClient();
     
@@ -76,7 +78,7 @@ export const googleCallback = async (req, res) => {
     if (tokens.refresh_token) {
       updateData['googleTokens.refreshToken'] = tokens.refresh_token;
     }
-    const updatedUser = await User.findByIdAndUpdate(state, { $set: updateData });
+    const updatedUser = await User.findByIdAndUpdate(grant.user, { $set: updateData });
     if (!updatedUser) return res.status(404).send('User not found.');
 
     // Send a clean script message to close the OAuth window and refresh the dashboard profile
@@ -87,6 +89,6 @@ export const googleCallback = async (req, res) => {
       </script>
     `);
   } catch (error) {
-    res.status(500).send(`Authentication failed: ${error.message}`);
+    res.status(500).send('Calendar authentication failed.');
   }
 };

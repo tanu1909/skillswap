@@ -1,9 +1,8 @@
 import API from './axios.js';
 
-export const searchUsersBySkillAPI = async (skill) => {
-  const q = encodeURIComponent(skill);
-  const response = await API.get(`/users/search?skill=${q}`);
-  return response.data;
+export const searchUsersBySkillAPI = async (params, signal) => {
+  const response = await API.get('/users/search', { params, signal });
+  return params.suggest ? response.data : { profiles: response.data, more: response.headers['x-has-more'] === 'true' };
 };
 
 
@@ -20,4 +19,10 @@ export const getUserProfileAPI = async (id) => {
 export const getMatchesAPI = async () => {
   const response = await API.get('/users/matches');
   return response.data;
-};
+};
+
+export const changePasswordAPI = async (passwords) => {
+  const response = await API.post('/users/me/change-password', passwords);
+  return response.data;
+};
+export const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];

@@ -1,149 +1,234 @@
-import React, { useState } from 'react';
-import { searchUsersBySkillAPI } from '../api/user.api.js';
-import BookingPanel from '../components/BookingPanel.jsx';
-import { Star, MapPin, Eye, EyeOff } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { Search } from 'lucide-react';
+import { searchUsersBySkillAPI, weekdays } from '../api/user.api';
+import Partner from '../components/Partner';
+import { Notice } from '../components/UI';
 
-// Separate item component to cleanly manage individual card expanded toggle states
-function ProfileCard({ profile, searchQuery }) {
-  const [showReviewsList, setShowReviewsList] = useState(false);
-
-  return (
-    <div style={{ padding: '20px', border: '1px solid var(--color-border)', borderRadius: '8px', background: 'var(--color-card)', boxShadow: '0 4px 6px rgba(0, 0, 0, 0.15)' }}>
-      
-      {/* Header Info */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <h3 style={{ color: 'var(--color-text)', margin: '0 0 10px 0' }}>{profile.name}</h3>
-        {profile.location && <span style={{ fontSize: '14px', color: 'var(--color-muted)', display: 'flex', alignItems: 'center', gap: '4px' }}><MapPin size={16} /> {profile.location}</span>}
-      </div>
-      
-      {/* Dynamic Star Ratings & Reviews Accordion Link */}
-      <div style={{ margin: '-5px 0 10px 0', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '14px' }}>
-        {profile.reviewCount > 0 ? (
-          <>
-            <span style={{ color: '#ffc107', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '4px' }}>
-              <Star size={16} /> {Number(profile.averageRating || 0).toFixed(1)} 
-            </span>
-            <button
-              type="button"
-              onClick={() => setShowReviewsList(!showReviewsList)}
-              title={showReviewsList ? "Hide Reviews" : "Show Reviews"}
-              style={{ background: 'none', border: 'none', color: 'var(--color-accent)', cursor: 'pointer', padding: '4px 8px', fontSize: '14px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
-            >
-              {showReviewsList ? <EyeOff size={16} /> : <Eye size={16} />}
-            </button>
-          </>
-        ) : (
-          <span style={{ color: 'var(--color-muted)', fontStyle: 'italic', fontSize: '13px' }}>New Partner (No reviews yet)</span>
-        )}
-      </div>
-
-      {/* Biography */}
-      <p style={{ fontSize: '15px', color: 'var(--color-text)', opacity: 0.85, margin: '8px 0' }}>{profile.bio || "No biography provided."}</p>
-      
-      {/* Render Offered Skills Tags */}
-      <div style={{ marginTop: '12px', marginBottom: '15px', color: 'var(--color-text)' }}>
-        <strong>Offers:</strong>
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '6px' }}>
-          {profile.skillsOffered?.length > 0 ? (
-            profile.skillsOffered.map((s, idx) => (
-              <span key={idx} style={{ background: 'var(--color-surface-soft)', color: 'var(--color-text)', padding: '6px 12px', borderRadius: '99px', fontSize: '13px', fontWeight: '500', border: '1px solid var(--color-border)' }}>
-                {s.skill} • <em style={{ fontSize: '11px', opacity: 0.8 }}>{s.level}</em>
-              </span>
-            ))
-          ) : (
-            <span style={{ color: 'var(--color-muted)', fontSize: '13px' }}>No skills explicitly listed.</span>
-          )}
-        </div>
-      </div>
-
-      {/* Collapsible History Feed Container */}
-      {showReviewsList && profile.receivedReviewsData?.length > 0 && (
-        <div style={{ margin: '15px 0', padding: '15px', background: 'var(--color-background-soft)', borderRadius: '6px', borderLeft: '4px solid var(--color-accent)', textAlign: 'left' }}>
-          <h5 style={{ margin: '0 0 10px 0', color: 'var(--color-text)', fontSize: '14px' }}>Peer Feedback history:</h5>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            {profile.receivedReviewsData.map((rev, rIdx) => (
-              <div key={rIdx} style={{ fontSize: '13px', borderBottom: '1px solid var(--color-border)', paddingBottom: '8px' }}>
-                <span style={{ color: '#ffc107', marginRight: '5px' }}>
-                  {"★".repeat(rev.rating)}{"☆".repeat(5 - rev.rating)}
-                </span>
-                <span style={{ color: 'var(--color-muted)', fontStyle: 'italic' }}>"{rev.comment}"</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Booking Scheduling UI Element Form */}
-      <BookingPanel 
-        teacherId={profile._id}
-        swapRequestId={profile._id} 
-        skillTitle={searchQuery || "Skill Transfer"} 
-      />
-      
-    </div>
-  );
-}
-
-function Browse() {
-  const [searchQuery, setSearchQuery] = useState('');
-  const [results, setResults] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-
-  const handleSearch = async (e) => {
-    e.preventDefault();
-    if (!searchQuery.trim()) return;
-
-    setLoading(true);
-    setError('');
-    try {
-      const data = await searchUsersBySkillAPI(searchQuery);
-      setResults(data);
-    } catch (err) {
-      setError(err.response?.data?.message || 'Error fetching skills profiles');
-    } finally {
-      setLoading(false);
+function SkillSearch({ value, change, submitted }) {
+  const [suggestions, setSuggestions] = useState([]),
+    [active, setActive] = useState(-1),
+    [open, setOpen] = useState(false);
+  useEffect(() => {
+    setSuggestions([]);
+    setActive(-1);
+    if (value.trim().length < 2 || value.trim() === submitted) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const labels = await searchUsersBySkillAPI(
+          { skill: value.trim(), suggest: 1 },
+          controller.signal,
+        );
+        if (!controller.signal.aborted) setSuggestions(labels);
+      } catch {
+        /* Search remains available when suggestions fail. */
+      }
+    }, 300);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [value, submitted]);
+  useEffect(() => {
+    if (active >= 0) document.getElementById('option-' + active)?.scrollIntoView({ block: 'nearest' });
+  }, [active]);
+  const visible = open && suggestions.length > 0;
+  function choose(i) {
+    change(suggestions[i]);
+    setActive(-1);
+    setOpen(false);
+  }
+  function keys(e) {
+    if (e.key === 'Escape' && open) {
+      e.preventDefault();
+      setOpen(false);
     }
-  };
-
+    if (!suggestions.length) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      setOpen(true);
+      setActive((i) =>
+        e.key === 'ArrowDown' ? Math.min(i + 1, suggestions.length - 1) : Math.max(0, i - 1),
+      );
+    }
+    if (visible && active >= 0 && e.key === 'Enter') {
+      e.preventDefault();
+      choose(active);
+    }
+  }
   return (
-    <div style={{ padding: '40px', maxWidth: '800px', margin: '0 auto', fontFamily: 'sans-serif', background:'var(--color-background)', minHeight: '100vh' }}>
-      <h2 style={{ color: 'var(--color-text)' }}>Browse Skill Partners 🔍</h2>
-      <p style={{ color: 'var(--color-muted)' }}>Find users who are teaching what you want to learn.</p>
-
-      {/* Search Input Bar */}
-      <form onSubmit={handleSearch} style={{ display: 'flex', gap: '10px', margin: '20px 0 30px' }}>
-        <input
-          type="text"
-          placeholder="Search skills (e.g., Python, React, Guitar)..."
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          style={{ flex: 1, padding: '12px', borderRadius: '6px', border: '1px solid var(--color-border)', background: 'var(--color-surface)', color: 'var(--color-text)', fontSize: '16px' }}
-        />
-        <button type="submit" style={{ padding: '12px 24px', background: 'var(--color-accent)', color: 'white', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '16px', fontWeight: 'bold' }}>
-          Search
-        </button>
-      </form>
-
-      {error && <p style={{ color: 'red' }}>{error}</p>}
-      {loading && <p style={{ color: 'var(--color-text)' }}>Searching database profiles...</p>}
-
-      {/* Profile Search Results Layout Grid */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-        {!loading && results.length === 0 && searchQuery && (
-          <p style={{ textAlign: 'center', color: 'var(--color-muted)' }}>No users found offering "{searchQuery}" yet.</p>
-        )}
-
-        {results.map((profile) => (
-          <ProfileCard 
-            key={profile._id} 
-            profile={profile} 
-            searchQuery={searchQuery} 
-          />
+    <div className="search-field grow">
+      <Search aria-hidden="true" />
+      <input
+        role="combobox"
+        aria-label="Skill or partner name"
+        aria-expanded={visible}
+        aria-autocomplete="list"
+        aria-controls="suggestions"
+        aria-activedescendant={visible && active >= 0 ? 'option-' + active : undefined}
+        maxLength={100}
+        required
+        placeholder="Skill or partner name"
+        autoComplete="off"
+        value={value}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setOpen(false)}
+        onChange={(e) => {
+          change(e.target.value);
+          setOpen(true);
+        }}
+        onKeyDown={keys}
+      />
+      <ul id="suggestions" role="listbox" aria-label="Suggestions" hidden={!visible}>
+        {suggestions.map((s, i) => (
+          <li
+            key={s}
+            role="option"
+            id={'option-' + i}
+            aria-selected={active === i}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => choose(i)}
+          >
+            {s}
+          </li>
         ))}
-      </div>
+      </ul>
     </div>
   );
 }
 
-export default Browse;
+const defaults = { location: '', day: '', rating: '' };
+export default function Browse() {
+  const [params, setParams] = useSearchParams();
+  const submitted = params.get('skill') || '',
+    page = Number(params.get('page')) || 1;
+  const [skill, setSkill] = useState(submitted),
+    [filters, setFilters] = useState(defaults);
+  const [result, setResult] = useState({}),
+    [revision, setRevision] = useState(0);
+  useEffect(() => {
+    setSkill(submitted);
+    const currentFilters = Object.fromEntries(
+      Object.keys(defaults).map((key) => [key, params.get(key) || '']),
+    );
+    setFilters(currentFilters);
+    if (!submitted) {
+      setResult({});
+      return;
+    }
+    const controller = new AbortController();
+    setResult({ loading: true });
+    searchUsersBySkillAPI({ skill: submitted, ...currentFilters, page }, controller.signal)
+      .then((data) => {
+        if (!controller.signal.aborted) setResult(data);
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted)
+          setResult({ error: err.response?.data?.message || 'Unable to search partners.' });
+      });
+    return () => controller.abort();
+  }, [params, revision, submitted, page]);
+  const change = (e) => setFilters({ ...filters, [e.target.name]: e.target.value });
+  function search(next = filters) {
+    if (!skill.trim()) return;
+    const query = { skill: skill.trim() };
+    for (const key of Object.keys(defaults)) if (next[key]) query[key] = next[key];
+    setParams(query);
+  }
+  function go(n) {
+    setParams({ ...Object.fromEntries(params), page: String(n) });
+    window.scrollTo(0, 0);
+  }
+  const { loading, error, profiles, more } = result;
+  return (
+    <>
+      <header className="heading">
+        <h1>Find a skill partner</h1>
+      </header>
+      <form
+        className="stack"
+        role="search"
+        onSubmit={(e) => {
+          e.preventDefault();
+          search();
+        }}
+      >
+        <div className="row">
+          <SkillSearch value={skill} change={setSkill} submitted={submitted} />
+          <button className="primary" disabled={!skill.trim()}>
+            Search
+          </button>
+        </div>
+        <div className="filters">
+          <label>
+            Location
+            <input
+              name="location"
+              maxLength={100}
+              placeholder="Any location"
+              value={filters.location}
+              onChange={change}
+            />
+          </label>
+          <label>
+            Availability
+            <select name="day" value={filters.day} onChange={change}>
+              <option value="">Any day</option>
+              {weekdays.map((day) => (
+                <option key={day}>{day}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Minimum rating
+            <select name="rating" value={filters.rating} onChange={change}>
+              <option value="">Any rating</option>
+              {[5, 4, 3, 2, 1].map((n) => (
+                <option key={n} value={n}>
+                  {n}+ stars
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            className="quiet"
+            onClick={() => {
+              setFilters(defaults);
+              if (submitted) setParams({ skill: submitted });
+            }}
+          >
+            Clear filters
+          </button>
+        </div>
+      </form>
+      <section className="section" aria-live="polite">
+        {submitted ? (
+          <h2 className="section-title">Results for “{submitted}”</h2>
+        ) : (
+          <p className="empty">Search for a skill like Python or guitar, or enter a partner’s name.</p>
+        )}
+        {loading && <p className="empty">Searching…</p>}
+        <Notice error={error} retry={() => setRevision((v) => v + 1)} />
+        {profiles?.length > 0 && (
+          <span className="sr-only">
+            {profiles.length} partners on page {page}
+          </span>
+        )}
+        {profiles?.length === 0 && (
+          <p className="empty">No partners found. Try another skill or fewer filters.</p>
+        )}
+      </section>
+      {profiles?.map((p) => (
+        <Partner person={p} key={p._id} search={submitted} />
+      ))}
+      {profiles && (more || page > 1) && (
+        <nav aria-label="Result pages" className="row section">
+          {page > 1 && <button onClick={() => go(page - 1)}>Previous</button>}Page {page}
+          {more && page < 499 && <button onClick={() => go(page + 1)}>Next</button>}
+        </nav>
+      )}
+    </>
+  );
+}

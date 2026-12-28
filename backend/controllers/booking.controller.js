@@ -1,3 +1,8 @@
+import {notify} from '../utils/notifications.js';
+import {frontend} from '../config/origins.js';
+import User from '../models/User.model.js';
+import Swap from '../models/Swap.model.js';
+import { isObjectIdOrHexString as validId } from 'mongoose';
 import Booking from "../models/Booking.model.js";
 import Review from '../models/Review.model.js';
 import { google } from 'googleapis';
@@ -52,7 +57,7 @@ const buildCalendarDateTime = (sessionDate, timeSlot, part) => {
 export const createGoogleCalendarEvent = async (booking, teacherTokens) => {
   validateGoogleConfig();
 
-  const frontendUrl = process.env.FRONTEND_URL || "https://skillswap-frontend-9tok-kappa.vercel.app";
+  const frontendUrl = frontend;
   const oauth2Client = new google.auth.OAuth2(
     process.env.GOOGLE_CLIENT_ID,
     process.env.GOOGLE_CLIENT_SECRET,
@@ -95,11 +100,33 @@ export const createGoogleCalendarEvent = async (booking, teacherTokens) => {
   });
 };
 
+const availableSlots = [
+    "09:00 AM - 10:00 AM",
+    "11:00 AM - 12:00 PM",
+    "02:00 PM - 03:00 PM",
+    "04:00 PM - 05:00 PM",
+    "06:00 PM - 07:00 PM"
+  ];
+
 // POST /api/bookings
 export const createBooking = async (req, res) => {
   try {
     const { swapRequest, teacher, skillTitle, sessionDate, timeSlot } = req.body;
     const learner = req.user._id;
+
+    const date = new Date(sessionDate);
+    if (!validId(teacher) || (swapRequest && !validId(swapRequest)) || teacher.toLowerCase() === String(learner) ||
+        typeof sessionDate !== 'string' || !Number.isFinite(date.getTime()) ||
+        date.toISOString().slice(0, 10) !== sessionDate || !availableSlots.includes(timeSlot) ||
+        typeof skillTitle !== 'string' || !skillTitle.trim()) {
+      return res.status(400).json({ message: 'Invalid booking details' });
+    }
+    if (!await User.exists({ _id: teacher })) return res.status(404).json({message: 'Teacher not found'});
+    const accepted = !swapRequest || await Swap.exists({
+      _id: swapRequest, status: 'Accepted',
+      $or: [{ sender: learner, receiver: teacher }, { sender: teacher, receiver: learner }]
+    });
+    if (!accepted) return res.status(403).json({ message: 'An accepted swap is required' });
 
     const slotTaken = await Booking.findOne({ teacher, sessionDate, timeSlot, status: 'confirmed' });
     if (slotTaken) {
@@ -107,13 +134,14 @@ export const createBooking = async (req, res) => {
     }
 
     const booking = await Booking.create({
-      swapRequest,
+      swapRequest: swapRequest || undefined,
       teacher,
       learner,
       skillTitle,
       sessionDate,
       timeSlot,
     });
+    await notify(req.app.get('io'), teacher, 'booking','Requested a session in '+skillTitle, learner,undefined,'requests');
     res.status(201).json(booking);
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -124,7 +152,8 @@ export const createBooking = async (req, res) => {
 export const updateBookingStatus = async (req, res) => {
   try {
     const { status } = req.body;
-    const booking = await Booking.findById(req.params.id);
+    if (!validId(req.params.id)) return res.status(400).json({ message: 'Invalid booking ID' });
+    let booking = await Booking.findById(req.params.id);
     if (!booking) {
       return res.status(404).json({ message: 'Booking session not found' });
     }
@@ -137,8 +166,19 @@ export const updateBookingStatus = async (req, res) => {
       return res.status(403).json({ message: 'Not authorized to change this booking' });
     } 
 
-    booking.status = status;
-    await booking.save();
+    if (!isTeacher && status !== 'cancelled') {
+      return res.status(403).json({ message: 'Only the teacher can confirm or complete sessions' });
+    }
+    const transitions = { pending: ['confirmed', 'cancelled'], confirmed: ['completed', 'cancelled'] };
+    if (!transitions[booking.status]?.includes(status)) {
+      return res.status(409).json({ message: 'Invalid booking status change' });
+    }
+    booking = await Booking.findOneAndUpdate(
+      { _id: booking._id, status: booking.status }, { $set: { status } },
+      { new: true, runValidators: true }
+    );
+    if (!booking) return res.status(409).json({ message: 'Booking changed. Refresh and try again.' });
+    if (status !== 'confirmed') req.app.get('io')?.in('room_' + booking._id).socketsLeave('room_' + booking._id);
 
     // ==========================================
     // 🟢 INTEGRATED STEP 5: AUTOMATED INVITATION TRIGGER
@@ -166,12 +206,13 @@ export const updateBookingStatus = async (req, res) => {
     }
     // ==========================================
 
+    await notify(req.app.get('io'),isTeacher?booking.learner:booking.teacher,'booking',booking.skillTitle+' session '+status+'.',req.user._id,undefined,status==='confirmed'?'upcoming':'history');
     const responseBody = booking.toObject();
     if (calendarSyncWarning) responseBody.calendarSyncWarning = calendarSyncWarning;
 
     res.json(responseBody);
-
   } catch (err) {
+    if (err.code === 11000) return res.status(409).json({ message: 'Teacher already booked for this slot' });
     res.status(500).json({ message: err.message });
   }
 };

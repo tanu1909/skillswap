@@ -30,5 +30,9 @@ const reviewSchema = new mongoose.Schema({
 }, {timestamps: true});
 
 
+reviewSchema.index({ booking: 1, reviewer: 1 }, { unique: true });
+
+reviewSchema.index({ updatedAt: 1 });
+reviewSchema.index({ reviewee: 1 });
 const Review = mongoose.model('Review', reviewSchema);
 export default Review;
