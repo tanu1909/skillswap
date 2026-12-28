@@ -93,7 +93,7 @@ test('sockets require a token and use its owner for chat and classroom access', 
   const valid = open(token(learner));
   try {
     await Promise.all([once(rejected, 'connect_error'), once(valid, 'connect')]);
-    valid.emit('join-classroom', id);
+    expect(await valid.timeout(2000).emitWithAck('join-classroom', id)).toEqual({ ok: false });
     valid.emit('join_room', { userId: other, counterpartId: teacher });
     valid.emit('send_message', { senderId: other, receiverId: teacher, text: 'hello' });
     const [message] = await once(valid, 'receive_message');

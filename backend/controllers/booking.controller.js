@@ -178,7 +178,12 @@ export const updateBookingStatus = async (req, res) => {
       { new: true, runValidators: true }
     );
     if (!booking) return res.status(409).json({ message: 'Booking changed. Refresh and try again.' });
-    if (status !== 'confirmed') req.app.get('io')?.in('room_' + booking._id).socketsLeave('room_' + booking._id);
+    if(status!=='confirmed'){
+      const room='room_'+booking._id;
+      const io=req.app.get('io');
+      io?.to(room).emit('classroom-ended');
+      io?.in(room).socketsLeave(room);
+    }
 
     // ==========================================
     // 🟢 INTEGRATED STEP 5: AUTOMATED INVITATION TRIGGER

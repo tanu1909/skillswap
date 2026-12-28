@@ -4,10 +4,12 @@ import Editor from '@monaco-editor/react';
 export default function CodeWorkspace({ bookingId, socket }) {
   const [code, setCode] = useState('// Write code together here.'),
     [language, setLanguage] = useState('javascript');
+  const [retry, setRetry] = useState(false);
   const [mode, setMode] = useState('loading');
   useEffect(() => {
     let active = true;
-    import('./editorEngine').then(
+    const module = retry ? import('./editorEngine.js?retry') : import('./editorEngine');
+    module.then(
       () => {
         if (active) setMode((current) => (current === 'loading' ? 'ready' : current));
       },
@@ -18,7 +20,7 @@ export default function CodeWorkspace({ bookingId, socket }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [retry]);
   useEffect(() => {
     if (!socket) return;
     function receive(data) {
@@ -55,6 +57,16 @@ export default function CodeWorkspace({ bookingId, socket }) {
           ))}
         </select>
         {mode === 'offline' && <small role="status">Editor unavailable. Using plain text.</small>}
+        {(mode === 'plain' || mode === 'offline') && (
+          <button
+            onClick={() => {
+              setMode('loading');
+              setRetry((v) => !v);
+            }}
+          >
+            Retry editor
+          </button>
+        )}
         {mode === 'loading' && <button onClick={() => setMode('plain')}>Use plain text</button>}
       </div>
       <div className="editor-body">

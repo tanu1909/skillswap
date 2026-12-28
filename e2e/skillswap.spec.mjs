@@ -19,7 +19,7 @@ test('stale session returns to sign-in once', async ({ page }) => {
   await expect(page.getByText(/session expired/)).toBeVisible();
 });
 
-test('automatic renewal, partner discovery and live booking notification', async ({
+test('automatic renewal, partner discovery and live booking notification and two-way video', async ({
   page,
   browser,
   baseURL,
@@ -57,6 +57,48 @@ test('automatic renewal, partner discovery and live booking notification', async
     await teacher.getByRole('button', { name: 'Accept', exact: true }).click();
     await expect(teacher.getByText(/Session confirmed/)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Notifications, 1 unread' })).toBeAttached();
+    await page.getByRole('button', { name: 'Done' }).click();
+    await page.goto('/dashboard');
+    await teacher.getByRole('button', { name: /Upcoming/ }).click();
+    for (const participant of [page, teacher]) {
+      await participant.getByRole('link', { name: 'Join session' }).click();
+      await expect(participant.getByText('Classroom connected')).toBeVisible();
+      await expect(participant.getByRole('link', { name: /Open Jitsi/ })).toHaveAttribute(
+        'target',
+        '_blank',
+      );
+    }
+
+    for (let i = 0; i < 2; i++) {
+      for (const participant of [page, teacher]) {
+        if (i) await participant.reload();
+        await participant.getByRole('button', { name: 'Join video call' }).click();
+      }
+      for (const participant of [page, teacher]) {
+        await expect(participant.getByText('In call', { exact: true })).toBeVisible({ timeout: 15000 });
+        await expect
+          .poll(() =>
+            participant
+              .locator('video[aria-label="Partner video"]')
+              .evaluate(
+                (el) =>
+                  el.videoWidth > 0 &&
+                  el.srcObject.getAudioTracks().some((t) => t.readyState === 'live'),
+              ),
+          )
+          .toBe(true);
+      }
+    }
+    await page.getByRole('button', { name: 'Mute', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Unmute' })).toBeVisible();
+    await page.getByRole('button', { name: 'Turn camera off' }).click();
+    await expect(page.getByRole('button', { name: 'Turn camera on' })).toBeVisible();
+    await page.getByRole('button', { name: 'Hang up' }).click();
+    await expect(teacher.getByText(/Your partner left/)).toBeVisible();
+    await page.getByRole('button', { name: 'Audio only' }).click();
+    await expect(teacher.getByText('In call', { exact: true })).toBeVisible();
+    await teacher.getByRole('button', { name: 'Hang up' }).click();
+    await expect(page.getByText(/Your partner left/)).toBeVisible();
   } finally {
     await teacher.close();
   }

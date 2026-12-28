@@ -29,3 +29,7 @@ Use the frontend project root, Vite preset, output dist and the workspace instal
 ## Release smoke test
 
 Use two dedicated test accounts. Verify email, sign in, refresh after 15 minutes, reload a deep link, check reciprocal matches and submit a booking. Confirm that the second account receives the alert and can accept. Check the reminder within 15 minutes of the India-time slot, reconnect chat, sign out and verify that the refresh cookie clears. Test reset emails with an inbox you control. If the release fails, roll both services back to their previous releases without deleting database records.
+
+## Classroom video
+
+Participants join with video or audio only. WebRTC negotiates over the authenticated classroom socket. The default STUN service helps with direct connections. For networks that require a relay, set TURN_URLS to comma-separated TURN addresses and TURN_SECRET to the matching TURN REST shared secret in Render. The server issues two-hour credentials to confirmed participants. Keep the secret out of Vercel. Both participants can use the same external Jitsi room instead by choosing Open Jitsi in a new tab. The public Jitsi host may require sign-in to start a meeting.

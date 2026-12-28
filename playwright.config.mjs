@@ -5,7 +5,18 @@ export default defineConfig({
   testDir: './e2e',
   workers: 1,
   timeout: 45000,
-  use: { baseURL, channel: process.env.CHROME_CHANNEL || undefined },
+  use: {
+    launchOptions: {
+      args: [
+        '--disable-gpu',
+        '--disable-features=RunVideoCaptureServiceInBrowserProcess',
+        '--use-fake-device-for-media-stream',
+        '--use-fake-ui-for-media-stream',
+      ],
+    },
+    baseURL,
+    channel: process.env.CHROME_CHANNEL || undefined,
+  },
   webServer: [
     { command: 'node backend/e2e-server.mjs', url: backend + '/health', timeout: 180000 },
     {
